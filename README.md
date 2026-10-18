@@ -16,7 +16,7 @@ This project began as a fork of
 - Tab switches between alphabetical and newest-modified-first sorting.
 - Separate active item and marked-item states for multi-file operations.
 - Space toggles marks; Shift extends a range; Ctrl+A marks a whole column.
-- Copy, cut, paste, rename, new-folder and Trash operations.
+- Copy, cut, paste, rename, empty-file, new-folder and Trash operations.
 - GNOME/Nemo file clipboard interoperability.
 - Multi-file drag and drop both into and out of the application.
 - Text and image previews in the next column, with bounded file reads.
@@ -91,6 +91,8 @@ it. Stock Nemo is never removed or modified.
 | `Shift+Up/Down` | Extend marked range |
 | `Ctrl+A` | Mark every item in the focused column |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copy, cut and paste |
+| `Ctrl+Shift+C` | Copy the active item's absolute path as text |
+| `Ctrl+N` | Create an empty file in the active destination |
 | `F2` | Rename one active/marked item |
 | `Delete` | Move active/marked items to Trash |
 | `Ctrl+Shift+N` | Create a folder in the active destination |
@@ -100,6 +102,8 @@ it. Stock Nemo is never removed or modified.
 | `Ctrl+Click` | Toggle a mark |
 | `Shift+Click` | Mark a range |
 | Double-click | Enter a directory or open a file |
+
+The toolbar also has adjacent buttons for creating an empty file and a folder.
 
 The active item drives preview and Miller navigation. Marked items are only
 operation targets, so marking several directories never creates competing

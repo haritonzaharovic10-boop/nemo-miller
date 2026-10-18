@@ -17,7 +17,7 @@ Il progetto nasce come fork di
 - Elemento attivo separato dagli elementi marcati per operazioni multiple.
 - Space modifica un marcatore, Shift estende un intervallo e Ctrl+A marca tutta
   la colonna.
-- Copia, taglia, incolla, rinomina, nuova cartella e spostamento nel Cestino.
+- Copia, taglia, incolla, rinomina, file vuoto, nuova cartella e Cestino.
 - Clipboard file compatibile con GNOME/Nemo.
 - Drag and drop multiplo in entrata e in uscita.
 - Anteprime di testo e immagini con limiti di lettura.
@@ -92,6 +92,8 @@ Nemo di sistema non viene mai rimosso o modificato.
 | `Shift+Up/Down` | Estende l'intervallo marcato |
 | `Ctrl+A` | Marca tutti gli elementi della colonna corrente |
 | `Ctrl+C` / `Ctrl+X` / `Ctrl+V` | Copia, taglia e incolla |
+| `Ctrl+Shift+C` | Copia il percorso assoluto dell'elemento attivo come testo |
+| `Ctrl+N` | Crea un file vuoto nella destinazione attiva |
 | `F2` | Rinomina un singolo elemento attivo/marcato |
 | `Delete` | Sposta gli elementi attivi/marcati nel Cestino |
 | `Ctrl+Shift+N` | Crea una cartella nella destinazione attiva |
@@ -101,6 +103,9 @@ Nemo di sistema non viene mai rimosso o modificato.
 | `Ctrl+Click` | Aggiunge/rimuove un marcatore |
 | `Shift+Click` | Marca un intervallo |
 | Doppio click | Entra in una cartella o apre un file |
+
+La barra degli strumenti include anche due pulsanti affiancati per creare un
+file vuoto o una cartella.
 
 L'elemento attivo controlla anteprima e navigazione. Gli elementi marcati sono
 soltanto obiettivi delle operazioni: marcare più cartelle non crea colonne

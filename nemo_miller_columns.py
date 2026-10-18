@@ -340,6 +340,21 @@ def create_folder(destination_directory, name):
     return destination
 
 
+def create_empty_file(destination_directory, name):
+    """Create one empty file without replacing an existing entry."""
+    destination_directory = _require_destination_directory(destination_directory)
+    validate_name(name)
+    destination = destination_directory / name
+    if path_exists(destination):
+        raise FileOperationError(f"Destination already exists: {destination}")
+    try:
+        with destination.open("x", encoding="utf-8"):
+            pass
+    except OSError as error:
+        raise FileOperationError(str(error)) from error
+    return destination
+
+
 def trash_path(path):
     """Move one path to the desktop trash; never permanently delete it."""
     path = _require_source(path)
@@ -926,10 +941,18 @@ class ColumnView(Gtk.Box):
             self.active_item_path,
         )
 
-    def refresh(self, replacements=None):
+    def refresh(self, replacements=None, preserve_active_index=False):
         """Repopulate while preserving surviving active/marked paths."""
         previous_paths = self._ordered_item_paths()
         previous_active_path = self.active_item_path
+        previous_active_index = None
+        if preserve_active_index and previous_active_path is not None:
+            try:
+                previous_active_index = previous_paths.index(
+                    previous_active_path
+                )
+            except ValueError:
+                pass
         replacements = {
             Path(source): Path(destination)
             for source, destination in (replacements or {}).items()
@@ -950,12 +973,17 @@ class ColumnView(Gtk.Box):
             self.populate()
             refreshed_paths = self._ordered_item_paths()
             visible_paths = set(refreshed_paths)
-            selected_active_path = resolve_refreshed_active_path(
-                previous_paths,
-                refreshed_paths,
-                previous_active_path,
-                active_path,
-            )
+            if (previous_active_index is not None and refreshed_paths):
+                selected_active_path = refreshed_paths[
+                    min(previous_active_index, len(refreshed_paths) - 1)
+                ]
+            else:
+                selected_active_path = resolve_refreshed_active_path(
+                    previous_paths,
+                    refreshed_paths,
+                    previous_active_path,
+                    active_path,
+                )
             self.marked_paths = marked_paths & visible_paths
             self.mark_anchor_path = (
                 anchor_path if anchor_path in visible_paths else None
@@ -971,11 +999,11 @@ class ColumnView(Gtk.Box):
         self._refresh_mark_styles()
         return selected_active_path != previous_active_path
 
-    def set_sort_mode(self, sort_mode):
+    def set_sort_mode(self, sort_mode, preserve_active_index=False):
         if self.sort_mode == sort_mode:
-            return
+            return False
         self.sort_mode = sort_mode
-        self.refresh()
+        return self.refresh(preserve_active_index=preserve_active_index)
 
     def contains_focus(self, focused_widget):
         """Returns whether GTK focus is within this column's listbox."""
@@ -1793,12 +1821,17 @@ class MillerColumnsContainer(Gtk.Box):
         )
         self._schedule_width_distribution()
 
-    def set_sort_mode(self, sort_mode):
+    def set_sort_mode(self, sort_mode, preserve_active_index_column=None):
         if sort_mode not in SORT_MODES:
-            return
+            return False
         self.sort_mode = sort_mode
+        active_changed = False
         for column in self.columns:
-            column.set_sort_mode(sort_mode)
+            active_changed = column.set_sort_mode(
+                sort_mode,
+                preserve_active_index=column is preserve_active_index_column,
+            ) or active_changed
+        return active_changed
 
     def _on_size_allocate(self, widget, allocation):
         # GTK emits this while allocations are still being committed. Apply
@@ -2115,6 +2148,22 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         home_btn.connect("clicked", self._on_go_home)
         toolbar_box.pack_start(home_btn, False, False, 0)
 
+        # New file and folder actions sit together and use the current
+        # navigation directory as their operation context.
+        new_file_btn = Gtk.Button.new_from_icon_name(
+            "document-new-symbolic", Gtk.IconSize.BUTTON
+        )
+        new_file_btn.set_tooltip_text("Create empty file (Ctrl+N)")
+        new_file_btn.connect("clicked", self._on_new_file_button)
+        toolbar_box.pack_start(new_file_btn, False, False, 0)
+
+        new_folder_btn = Gtk.Button.new_from_icon_name(
+            "folder-new-symbolic", Gtk.IconSize.BUTTON
+        )
+        new_folder_btn.set_tooltip_text("Create folder (Ctrl+Shift+N)")
+        new_folder_btn.connect("clicked", self._on_new_folder_button)
+        toolbar_box.pack_start(new_folder_btn, False, False, 0)
+
         # Path bar
         self.path_bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2)
         self.path_bar.get_style_context().add_class("path-bar")
@@ -2240,8 +2289,24 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         sort_mode = combo.get_active_id()
         if sort_mode:
             focused_column = self._get_focused_column()
+            active_before = (
+                focused_column.get_active_item()
+                if focused_column is not None else None
+            )
             self.sort_mode = sort_mode
-            self.columns_container.set_sort_mode(sort_mode)
+            self.columns_container.set_sort_mode(
+                sort_mode,
+                preserve_active_index_column=focused_column,
+            )
+            active_after = (
+                focused_column.get_active_item()
+                if focused_column in self.columns_container.columns else None
+            )
+            if (focused_column is not None and
+                    (active_before.path if active_before else None) !=
+                    (active_after.path if active_after else None) and
+                    active_after is not None):
+                self._on_item_selected(focused_column, active_after)
             if focused_column in self.columns_container.columns:
                 focused_column.grab_navigation_focus()
 
@@ -2497,6 +2562,9 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         lower_keyval = self._shortcut_keyval(keyval, keycode)
 
         if control and not shift:
+            if lower_keyval == Gdk.KEY_n:
+                self._create_new_file(column)
+                return True
             if lower_keyval == Gdk.KEY_c:
                 self._stage_clipboard(CLIPBOARD_COPY, column)
                 return True
@@ -2509,6 +2577,10 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
 
         if control and shift and lower_keyval == Gdk.KEY_n:
             self._create_new_folder(column)
+            return True
+
+        if control and shift and lower_keyval == Gdk.KEY_c:
+            self._copy_active_path(column)
             return True
 
         if not control and not shift:
@@ -2566,6 +2638,15 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         paths = column.get_operation_paths()
         if paths:
             self._publish_file_clipboard(mode, paths)
+
+    def _copy_active_path(self, column):
+        """Copy the absolute path of the focused column's ACTIVE item."""
+        item = column.get_active_item()
+        if item is None:
+            return
+        Gtk.Clipboard.get(self.clipboard_selection).set_text(
+            str(item.path), -1
+        )
 
     def _publish_file_clipboard(self, mode, paths):
         """Own the X11 clipboard and advertise GNOME/Nemo file targets."""
@@ -2811,6 +2892,50 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
             )
             return
         self._refresh_after_mutation({destination_directory})
+
+    def _create_new_file(self, column):
+        """Prompt for and create an empty file in the operation destination."""
+        destination_directory = column.get_operation_destination()
+        name = self._prompt_for_name("New File", "New File")
+        if name is None:
+            return
+        try:
+            created = create_empty_file(destination_directory, name)
+        except FileOperationError as error:
+            self._show_operation_failures(
+                "Create file failed",
+                [(destination_directory / name, str(error))],
+            )
+            return
+
+        self._refresh_after_mutation({destination_directory})
+        destination_column = next(
+            (candidate for candidate in self.columns_container.columns
+             if candidate.path == destination_directory),
+            None,
+        )
+        if destination_column is not None:
+            destination_column.select_path(created)
+            destination_column.grab_navigation_focus()
+
+    def _toolbar_operation_column(self):
+        """Resolve the column matching the current path-bar directory."""
+        for column in self.columns_container.columns:
+            if column.path == self.current_path:
+                return column
+        if self.columns_container.columns:
+            return self.columns_container.columns[-1]
+        return None
+
+    def _on_new_file_button(self, button):
+        column = self._toolbar_operation_column()
+        if column is not None:
+            self._create_new_file(column)
+
+    def _on_new_folder_button(self, button):
+        column = self._toolbar_operation_column()
+        if column is not None:
+            self._create_new_folder(column)
 
     def _prompt_for_name(self, title, initial_name):
         """Show a small modal basename prompt and return text or None."""
