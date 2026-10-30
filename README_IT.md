@@ -13,6 +13,7 @@ Il progetto nasce come fork di
 
 - Colonne Miller stabili e ridimensionabili con anteprima della cartella figlia.
 - Tab alterna l'ordinamento alfabetico e quello per modifica più recente.
+- Radice di navigazione opzionale nella home e visibilità dei file nascosti.
 - Navigazione nativa Up/Down e navigazione esplicita tra colonne con Left/Right.
 - Elemento attivo separato dagli elementi marcati per operazioni multiple.
 - Space modifica un marcatore, Shift estende un intervallo e Ctrl+A marca tutta
@@ -98,6 +99,8 @@ Nemo di sistema non viene mai rimosso o modificato.
 | `Delete` | Sposta gli elementi attivi/marcati nel Cestino |
 | `Ctrl+Shift+N` | Crea una cartella nella destinazione attiva |
 | `Ctrl+F` | Porta il focus sulla ricerca |
+| `Ctrl+H` | Mostra/nasconde i file nascosti |
+| `Ctrl+Alt+H` | Attiva/disattiva la home come radice di navigazione |
 | `Esc` | Esce dalla ricerca, cancella i marcatori, poi chiude |
 | Click | Rende attivo un elemento; un file diventa l'unico marcato |
 | `Ctrl+Click` | Aggiunge/rimuove un marcatore |

@@ -535,7 +535,7 @@ class ColumnView(Gtk.Box):
 
     def __init__(self, path, on_item_selected, on_item_activated,
                  on_files_dropped, on_drag_finished,
-                 sort_mode=SORT_NAME):
+                 sort_mode=SORT_NAME, show_hidden=False):
         super().__init__(orientation=Gtk.Orientation.VERTICAL)
         self.path = Path(path)
         self.on_item_selected = on_item_selected
@@ -543,6 +543,7 @@ class ColumnView(Gtk.Box):
         self.on_files_dropped = on_files_dropped
         self.on_drag_finished = on_drag_finished
         self.sort_mode = sort_mode
+        self.show_hidden = show_hidden
         self.icon_theme = Gtk.IconTheme.get_default()
         self.active_item_path = None
         self.marked_paths = set()
@@ -604,8 +605,7 @@ class ColumnView(Gtk.Box):
             items = []
             for entry in self.path.iterdir():
                 try:
-                    # Skip hidden files
-                    if not entry.name.startswith('.'):
+                    if self.show_hidden or not entry.name.startswith('.'):
                         items.append(FileItem(entry))
                 except PermissionError:
                     continue
@@ -700,6 +700,15 @@ class ColumnView(Gtk.Box):
         if row is not None and hasattr(row, 'item'):
             return row.item
         return None
+
+    def clear_active_item(self):
+        """Clear the navigation cursor without changing operation marks."""
+        self._suppress_navigation_callback = True
+        try:
+            self.listbox.unselect_all()
+        finally:
+            self._suppress_navigation_callback = False
+        self.active_item_path = None
 
     def grab_navigation_focus(self, select_first=False):
         """Focus ACTIVE, optionally establishing the first row as ACTIVE."""
@@ -941,7 +950,8 @@ class ColumnView(Gtk.Box):
             self.active_item_path,
         )
 
-    def refresh(self, replacements=None, preserve_active_index=False):
+    def refresh(self, replacements=None, preserve_active_index=False,
+                preserve_hidden_marks=False):
         """Repopulate while preserving surviving active/marked paths."""
         previous_paths = self._ordered_item_paths()
         previous_active_path = self.active_item_path
@@ -984,10 +994,20 @@ class ColumnView(Gtk.Box):
                     previous_active_path,
                     active_path,
                 )
-            self.marked_paths = marked_paths & visible_paths
-            self.mark_anchor_path = (
-                anchor_path if anchor_path in visible_paths else None
-            )
+            if preserve_hidden_marks:
+                self.marked_paths = {
+                    path for path in marked_paths if path_exists(path)
+                }
+                self.mark_anchor_path = (
+                    anchor_path
+                    if anchor_path is not None and path_exists(anchor_path)
+                    else None
+                )
+            else:
+                self.marked_paths = marked_paths & visible_paths
+                self.mark_anchor_path = (
+                    anchor_path if anchor_path in visible_paths else None
+                )
             self.active_item_path = None
             if selected_active_path is not None:
                 self.select_path(selected_active_path)
@@ -1004,6 +1024,12 @@ class ColumnView(Gtk.Box):
             return False
         self.sort_mode = sort_mode
         return self.refresh(preserve_active_index=preserve_active_index)
+
+    def set_show_hidden(self, show_hidden):
+        if self.show_hidden == show_hidden:
+            return False
+        self.show_hidden = show_hidden
+        return self.refresh(preserve_hidden_marks=not show_hidden)
 
     def contains_focus(self, focused_widget):
         """Returns whether GTK focus is within this column's listbox."""
@@ -1670,7 +1696,7 @@ class MillerColumnsContainer(Gtk.Box):
 
     def __init__(self, on_item_selected, on_item_activated,
                  on_files_dropped, on_drag_finished,
-                 sort_mode=SORT_NAME):
+                 sort_mode=SORT_NAME, show_hidden=False):
         super().__init__(orientation=Gtk.Orientation.HORIZONTAL)
         self.set_hexpand(True)
         self.set_halign(Gtk.Align.FILL)
@@ -1680,6 +1706,7 @@ class MillerColumnsContainer(Gtk.Box):
         self.on_files_dropped_callback = on_files_dropped
         self.on_drag_finished_callback = on_drag_finished
         self.sort_mode = sort_mode
+        self.show_hidden = show_hidden
         self.connect("size-allocate", self._on_size_allocate)
         self._width_distribution_source_id = None
 
@@ -1704,6 +1731,7 @@ class MillerColumnsContainer(Gtk.Box):
             self.on_files_dropped_callback,
             self.on_drag_finished_callback,
             self.sort_mode,
+            self.show_hidden,
         )
         # Do not let a newly-created column raise the window's natural
         # width before the container has had a chance to distribute space.
@@ -1833,6 +1861,15 @@ class MillerColumnsContainer(Gtk.Box):
             ) or active_changed
         return active_changed
 
+    def set_show_hidden(self, show_hidden):
+        if self.show_hidden == show_hidden:
+            return {}
+        self.show_hidden = show_hidden
+        active_changed = {}
+        for column in self.columns:
+            active_changed[column] = column.set_show_hidden(show_hidden)
+        return active_changed
+
     def _on_size_allocate(self, widget, allocation):
         # GTK emits this while allocations are still being committed. Apply
         # widths in one idle callback using the final container allocation.
@@ -1931,6 +1968,9 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
             start_path
         )
         self.sort_mode = SORT_NAME
+        self.show_hidden_files = False
+        self.hide_home_root = False
+        self._path_before_home_root = None
 
         # Search state
         self.search_mode = False
@@ -2000,6 +2040,7 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
             self._on_files_dropped,
             self._on_drag_finished,
             self.sort_mode,
+            self.show_hidden_files,
         )
         columns_frame = Gtk.Frame()
         columns_frame.add(self.columns_container)
@@ -2148,6 +2189,15 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         home_btn.connect("clicked", self._on_go_home)
         toolbar_box.pack_start(home_btn, False, False, 0)
 
+        self.home_root_button = Gtk.ToggleButton.new_with_label("~")
+        self.home_root_button.set_tooltip_text(
+            "Use the home folder as Miller's navigation root (Ctrl+Alt+H)"
+        )
+        self.home_root_button.connect(
+            "toggled", self._on_home_root_toggled
+        )
+        toolbar_box.pack_start(self.home_root_button, False, False, 0)
+
         # New file and folder actions sit together and use the current
         # navigation directory as their operation context.
         new_file_btn = Gtk.Button.new_from_icon_name(
@@ -2208,17 +2258,34 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         for child in self.path_bar.get_children():
             self.path_bar.remove(child)
 
-        parts = self.current_path.parts
-        for i, part in enumerate(parts):
-            if i > 0:
+        if self.hide_home_root:
+            home = Path.home().resolve()
+            try:
+                relative_parts = self.current_path.relative_to(home).parts
+            except ValueError:
+                relative_parts = ()
+            entries = [(home, "~")]
+            path = home
+            for part in relative_parts:
+                path = path / part
+                entries.append((path, part))
+        else:
+            parts = self.current_path.parts
+            entries = [
+                (Path(*parts[:index + 1]), part or "/")
+                for index, part in enumerate(parts)
+            ]
+
+        for index, (path, label) in enumerate(entries):
+            if index > 0:
                 sep = Gtk.Label(label="/")
                 sep.set_opacity(0.5)
                 self.path_bar.pack_start(sep, False, False, 0)
 
-            btn = Gtk.Button(label=part or "/")
+            btn = Gtk.Button(label=label)
             btn.get_style_context().add_class("path-button")
             btn.get_style_context().add_class("flat")
-            btn.path = Path(*parts[:i+1])
+            btn.path = path
             btn.connect("clicked", self._on_path_button_clicked)
             self.path_bar.pack_start(btn, False, False, 0)
 
@@ -2234,15 +2301,25 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         if not path.is_dir():
             return False
 
+        if self.hide_home_root:
+            home = Path.home().resolve()
+            if path != home and home not in path.parents:
+                path = home
+
         self.columns_container.clear()
         self.preview_panel.clear()
 
-        parts = path.parts
-        current = Path(parts[0])
+        if self.hide_home_root:
+            current = Path.home().resolve()
+            parts = path.relative_to(current).parts
+        else:
+            parts = path.parts
+            current = Path(parts[0])
 
         self.columns_container.add_column(current)
 
-        for part in parts[1:]:
+        path_parts = parts if self.hide_home_root else parts[1:]
+        for part in path_parts:
             next_path = current / part
             if next_path.is_dir():
                 if self.columns_container.columns:
@@ -2347,6 +2424,8 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
 
     def _on_go_back(self, button):
         """Goes to parent directory"""
+        if self.hide_home_root and self.current_path == Path.home().resolve():
+            return
         if self.current_path.parent != self.current_path:
             self._navigate_to(self.current_path.parent)
 
@@ -2357,6 +2436,70 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
     def _on_path_button_clicked(self, button):
         """Handles path button click"""
         self._navigate_to(button.path)
+
+    def _on_home_root_toggled(self, button):
+        """Switch between filesystem-root and home-root navigation."""
+        enabled = button.get_active()
+        if enabled == self.hide_home_root:
+            return
+
+        home = Path.home().resolve()
+        current_path = self.current_path
+        if enabled:
+            if current_path != home and home not in current_path.parents:
+                self._path_before_home_root = current_path
+                current_path = home
+            else:
+                self._path_before_home_root = None
+        else:
+            previous_path = self._path_before_home_root
+            if previous_path is not None and previous_path.is_dir():
+                current_path = previous_path
+            self._path_before_home_root = None
+
+        self.hide_home_root = enabled
+        self._navigate_to(current_path)
+
+    def _toggle_hidden_files(self):
+        """Toggle dotfile visibility in the focused Miller column chain."""
+        focused_column = self._get_focused_column()
+        if focused_column is None:
+            return False
+
+        self.show_hidden_files = not self.show_hidden_files
+        active_changes = self.columns_container.set_show_hidden(
+            self.show_hidden_files
+        )
+        changed_columns = [
+            column for column, changed in active_changes.items() if changed
+        ]
+
+        if changed_columns:
+            # The earliest changed cursor defines the Miller chain. Rebuild
+            # its child side so hiding a selected dot-directory cannot leave
+            # unrelated columns visible to its right.
+            column = min(
+                changed_columns,
+                key=self.columns_container.columns.index,
+            )
+            active_item = column.get_active_item()
+            if active_item is not None:
+                self._on_item_selected(column, active_item)
+            else:
+                self.columns_container.remove_columns_after(column)
+                self.columns_container.reserve_child_slot(column)
+                self.current_path = column.path
+                self._update_path_bar()
+                self.preview_panel.clear()
+
+        focus_column = (
+            focused_column
+            if focused_column in self.columns_container.columns
+            else (changed_columns[0] if changed_columns else None)
+        )
+        if focus_column is not None:
+            focus_column.grab_navigation_focus()
+        return True
 
     def _on_open_in_nemo(self, button):
         """Opens current folder in Nemo"""
@@ -2474,6 +2617,25 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
 
         # Ctrl+A: mark all items in the focused Miller column.
         if event.state & Gdk.ModifierType.CONTROL_MASK:
+            has_shift = bool(event.state & Gdk.ModifierType.SHIFT_MASK)
+            has_alt = bool(event.state & Gdk.ModifierType.MOD1_MASK)
+            has_super = bool(
+                event.state & (
+                    Gdk.ModifierType.MOD4_MASK |
+                    Gdk.ModifierType.SUPER_MASK
+                )
+            )
+
+            if (shortcut_keyval == Gdk.KEY_h and focused_column is not None and
+                    not has_shift and not has_super):
+                if has_alt:
+                    self.home_root_button.set_active(
+                        not self.home_root_button.get_active()
+                    )
+                    return True
+                self._toggle_hidden_files()
+                return True
+
             if (shortcut_keyval == Gdk.KEY_a and
                     not event.state & (
                         Gdk.ModifierType.SHIFT_MASK |
@@ -3033,16 +3195,19 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
             self.preview_panel.clear()
 
     def _focus_previous_column(self, column, keyval):
-        """Moves focus left without changing selections or navigation state."""
+        """Moves left and clears the old directory-row highlight."""
         try:
             index = self.columns_container.columns.index(column)
         except ValueError:
             return
         if index > 0:
-            # Keep the source column as the parent's immediate child, but drop
-            # its own child/lookahead branch before moving focus left.
+            # Keep the source column as the parent's immediate child. Move
+            # ACTIVE to that directory's row in the parent and clear the
+            # cursor inside the column being left.
             self.columns_container.remove_columns_after(column)
             target = self.columns_container.columns[index - 1]
+            column.clear_active_item()
+            target.select_path(column.path, notify_navigation=False)
             self._request_column_focus(target, keyval, select_first=False)
 
     def _request_column_focus(self, column, keyval, select_first):
@@ -3107,6 +3272,25 @@ class MillerColumnsWindow(Gtk.ApplicationWindow):
         """Focuses a directory child or opens a file through existing behavior."""
         item = column.get_active_item()
         if item is None:
+            # Left clears the parent cursor, but leaves its visible child
+            # column in place. Right can still return to that child directly.
+            try:
+                index = self.columns_container.columns.index(column)
+            except ValueError:
+                return
+            child_index = index + 1
+            if child_index < len(self.columns_container.columns):
+                child = self.columns_container.columns[child_index]
+                if child.path.parent == column.path:
+                    if keyval is None:
+                        self.columns_container.reserve_child_slot(child)
+                        child.grab_navigation_focus(select_first=True)
+                        self._restore_active_child_column(child)
+                        self._synchronize_column_context(child)
+                    else:
+                        self._request_column_focus(
+                            child, keyval, select_first=True
+                        )
             return
         if not item.is_dir:
             self._on_item_activated(item)

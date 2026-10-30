@@ -14,6 +14,7 @@ This project began as a fork of
 - Stable, resizable Miller columns with directory look-ahead.
 - Native Up/Down navigation and explicit Left/Right column navigation.
 - Tab switches between alphabetical and newest-modified-first sorting.
+- Optional home-folder navigation root and hidden-file visibility toggle.
 - Separate active item and marked-item states for multi-file operations.
 - Space toggles marks; Shift extends a range; Ctrl+A marks a whole column.
 - Copy, cut, paste, rename, empty-file, new-folder and Trash operations.
@@ -97,6 +98,8 @@ it. Stock Nemo is never removed or modified.
 | `Delete` | Move active/marked items to Trash |
 | `Ctrl+Shift+N` | Create a folder in the active destination |
 | `Ctrl+F` | Focus search |
+| `Ctrl+H` | Toggle hidden files |
+| `Ctrl+Alt+H` | Toggle `$HOME` as navigation root |
 | `Esc` | Exit search, clear marks, then close |
 | Click | Make an item active; a file becomes the sole mark |
 | `Ctrl+Click` | Toggle a mark |
