@@ -19,6 +19,13 @@ case "$reply" in
         ;;
 esac
 
+# Restore only our own exact Cinnamon shortcut before removing its command.
+# If it has been manually changed, leave the files in place for manual review.
+if [ -f "$app_dir/miller_terminal.py" ] && command -v gsettings >/dev/null 2>&1 &&
+   gsettings list-schemas | grep -Fxq org.cinnamon.desktop.keybindings; then
+    /usr/bin/python3 "$app_dir/miller_terminal.py" --disable
+fi
+
 current_handler=""
 if command -v xdg-mime >/dev/null 2>&1; then
     current_handler=$(xdg-mime query default inode/directory 2>/dev/null || true)

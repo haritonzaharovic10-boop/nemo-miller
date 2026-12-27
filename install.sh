@@ -54,9 +54,19 @@ desktop_file="$desktop_dir/miller-columns.desktop"
 previous_handler_file="$app_dir/previous-directory-handler"
 
 mkdir -p "$app_dir/assets" "$desktop_dir"
+for module in columns files layout media preview search sizes terminal theme trash trash_view; do
+    install -m 644 "$script_dir/miller_$module.py" "$app_dir/miller_$module.py"
+done
+native="$script_dir/size_core/target/release/libmiller_sizes.so"
+if [ -f "$native" ]; then
+    install -m 755 "$native" "$app_dir/libmiller_sizes.so"
+else
+    printf '%s\n' 'No Rust build found. Using an existing compatible library or the Python fallback.'
+fi
 cp "$script_dir/nemo_miller_columns.py" "$app_dir/nemo_miller_columns.py"
 cp "$script_dir/assets/unsupported-preview-original.png" \
     "$app_dir/assets/unsupported-preview-original.png"
+install -m 644 "$script_dir/assets/miller-columns.svg" "$app_dir/assets/miller-columns.svg"
 chmod 755 "$app_dir/nemo_miller_columns.py"
 
 # Escape backslashes and quotes for a quoted Desktop Entry Exec argument.
@@ -72,7 +82,7 @@ GenericName=File Manager
 Comment=Keyboard-first Miller columns file manager
 Exec=$python_path "$escaped_app_path" %U
 TryExec=$python_path
-Icon=view-column-symbolic
+Icon=$app_dir/assets/miller-columns.svg
 Terminal=false
 Categories=System;FileTools;FileManager;
 Keywords=file;manager;miller;columns;

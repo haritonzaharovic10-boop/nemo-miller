@@ -4,32 +4,20 @@ import threading
 import unittest
 from pathlib import Path
 
-from nemo_miller_columns import (
-    FileOperationError,
-    MAX_PREVIEW_BYTES,
-    calculate_auto_column_width,
-    calculate_directory_size,
-    calculate_width_slot_count,
-    copy_path,
-    create_folder,
-    load_file_preview,
-    move_path,
-    parse_file_uri_list,
-    parse_gnome_file_clipboard,
-    rename_path,
-    resolve_drag_paths,
-    resolve_operation_destination,
-    resolve_operation_paths,
-    resolve_refreshed_active_path,
-    resolve_startup_target,
-    serialize_gnome_file_clipboard,
-    sort_file_items,
-    trash_path,
-    FileItem,
-    SORT_MODIFIED_NEWEST,
-    SORT_NAME,
-    next_sort_mode,
+from miller_columns import (
+    FileItem, SORT_MODIFIED_NEWEST, SORT_NAME, SORT_SIZE_LARGEST, next_sort_mode, sort_file_items,
 )
+from miller_files import (
+    FileOperationError, copy_path, create_folder, move_path, parse_file_uri_list,
+    parse_gnome_file_clipboard, rename_path, resolve_drag_paths, resolve_operation_destination,
+    resolve_operation_paths, resolve_refreshed_active_path, resolve_startup_target,
+    serialize_gnome_file_clipboard, trash_path,
+)
+from miller_layout import (
+    column_widths, INACTIVE_WIDTH, MIN_PREVIEW_WIDTH, MIN_WORKING_WIDTH, RESIZE_HANDLE_WIDTH,
+)
+from miller_preview import MAX_PREVIEW_BYTES, load_file_preview
+from miller_sizes import calculate_directory_size
 
 
 class SystemClipboardFormatTests(unittest.TestCase):
@@ -91,33 +79,35 @@ class SystemClipboardFormatTests(unittest.TestCase):
 
 
 class ColumnWidthTests(unittest.TestCase):
-    def test_reserved_child_fill_does_not_change_width(self):
-        before = calculate_auto_column_width(900, (-1, -1), 3)
-        after = calculate_auto_column_width(900, (-1, -1, -1), 3)
+    def test_only_working_column_expands_and_others_stay_fixed(self):
+        widths, preview = column_widths(1300, 4, 2)
+        self.assertEqual(preview, 0)
+        self.assertEqual([widths[i] for i in (0, 1, 3)], [INACTIVE_WIDTH] * 3)
+        self.assertGreater(widths[2], INACTIVE_WIDTH)
+        self.assertEqual(sum(widths) + RESIZE_HANDLE_WIDTH * 3, 1300)
+        self.assertEqual(column_widths(1300, 4, 3)[0][-1], widths[2])
 
-        self.assertEqual(before, after)
+    def test_preview_gets_remaining_space_without_shrinking_ancestors(self):
+        widths, preview = column_widths(1400, 3, 2, True)
+        self.assertEqual(widths[:2], [INACTIVE_WIDTH] * 2)
+        self.assertGreater(widths[2], INACTIVE_WIDTH)
+        self.assertGreaterEqual(preview, widths[2])
+        self.assertEqual(sum(widths) + RESIZE_HANDLE_WIDTH * 2 + preview, 1400)
 
-    def test_child_removal_leaves_reserved_width_unchanged(self):
-        with_child = calculate_auto_column_width(900, (-1, -1, -1), 3)
-        without_child = calculate_auto_column_width(900, (-1, -1), 3)
+    def test_deep_path_scrolls_without_crushing_the_working_pair(self):
+        widths, preview = column_widths(820, 15, 14, True)
+        self.assertEqual(widths, [INACTIVE_WIDTH] * 14 + [MIN_WORKING_WIDTH])
+        self.assertEqual(preview, MIN_PREVIEW_WIDTH)
 
-        self.assertEqual(with_child, without_child)
+    def test_manually_expanded_deep_column_can_overflow(self):
+        for preview in (True, False):
+            widths, _ = column_widths(800, 5, 4, preview, [-1, -1, -1, 124, 328])
+            self.assertEqual(widths[-2:], [124, 328])
 
-    def test_reserved_slots_fit_without_horizontal_overflow(self):
-        width = calculate_auto_column_width(300, (-1, -1, -1, -1), 5)
-
-        self.assertLessEqual(width * 5 + 6 * 4, 300)
-        self.assertGreater(width, 0)
-
-    def test_old_deep_reservation_shrinks_to_current_columns(self):
-        slots = calculate_width_slot_count(5, 3)
-
-        self.assertEqual(slots, 5)
-
-    def test_deepest_working_column_reserves_one_child(self):
-        slots = calculate_width_slot_count(5, 4)
-
-        self.assertEqual(slots, 6)
+    def test_resizing_retains_temporary_manual_dividers(self):
+        widths, preview = column_widths(1300, 3, 2, True, [203, 121, -1])
+        self.assertEqual(widths[:2], [203, 121])
+        self.assertEqual(sum(widths) + RESIZE_HANDLE_WIDTH * 2 + preview, 1300)
 
 
 class RefreshActivePathTests(unittest.TestCase):
@@ -274,9 +264,10 @@ class SortingTests(unittest.TestCase):
 
         self.assertTrue(ordered[0].is_dir)
 
-    def test_tab_cycles_alphabetical_then_recently_modified(self):
+    def test_tab_cycles_name_modification_size(self):
         self.assertEqual(next_sort_mode(SORT_NAME), SORT_MODIFIED_NEWEST)
-        self.assertEqual(next_sort_mode(SORT_MODIFIED_NEWEST), SORT_NAME)
+        self.assertEqual(next_sort_mode(SORT_MODIFIED_NEWEST), SORT_SIZE_LARGEST)
+        self.assertEqual(next_sort_mode(SORT_SIZE_LARGEST), SORT_NAME)
 
 
 class FilePreviewTests(unittest.TestCase):
@@ -288,6 +279,19 @@ class FilePreviewTests(unittest.TestCase):
 
     def tearDown(self):
         self.lab.cleanup()
+
+    def test_media_and_pdf_do_not_go_through_text_preview(self):
+        for suffix, kind in [('.mp4', 'video'), ('.webm', 'video'), ('.mp3', 'audio'),
+                             ('.pdf', 'pdf')]:
+            with self.subTest(suffix=suffix):
+                file = self.root / ('sample' + suffix)
+                file.touch()
+                self.assertEqual(load_file_preview(file).kind, kind)
+
+    def test_special_file_is_not_read(self):
+        pipe = self.root / 'pipe'
+        os.mkfifo(pipe)
+        self.assertEqual(load_file_preview(pipe).kind, 'unsupported')
 
     def test_plain_text_preview(self):
         path = self.root / "notes.txt"
